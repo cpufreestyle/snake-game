@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0">
+<title>🐍 贪吃蛇 - MichaelQiu</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0a0a1a;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
+    overflow: hidden;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .score-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    width: 100%;
+    max-width: 420px;
+    padding: 0 8px;
+    margin-bottom: 12px;
+  }
+  .score-bar span {
+    color: #00e5ff;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 1px;
+  }
+  .score-bar .high { color: #ffd740; font-size: 14px; }
+  canvas {
+    border-radius: 12px;
+    box-shadow: 0 0 40px rgba(0,229,255,0.15);
+    background: #0d1b2a;
+  }
+  .overlay {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 10;
+  }
+  .overlay h1 {
+    color: #fff;
+    font-size: 32px;
+    margin-bottom: 16px;
+    text-shadow: 0 0 20px rgba(0,229,255,0.5);
+  }
+  .overlay p {
+    color: #80deea;
+    font-size: 16px;
+    margin-bottom: 24px;
+  }
+  .btn {
+    background: linear-gradient(135deg, #00e5ff, #00838f);
+    color: #fff;
+    border: none;
+    border-radius: 30px;
+    padding: 14px 40px;
+    font-size: 18px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 4px 20px rgba(0,229,255,0.4);
+    transition: transform 0.1s, box-shadow 0.1s;
+  }
+  .btn:active { transform: scale(0.96); }
+  .controls {
+    display: grid;
+    grid-template-columns: repeat(3, 56px);
+    grid-template-rows: repeat(2, 56px);
+    gap: 6px;
+    margin-top: 16px;
+  }
+  .ctrl-btn {
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 12px;
+    color: #fff;
+    font-size: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.1s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .ctrl-btn:active { background: rgba(0,229,255,0.3); }
+  .ctrl-btn.up { grid-column: 2; }
+  .ctrl-btn.left { grid-column: 1; grid-row: 2; }
+  .ctrl-btn.down { grid-column: 2; grid-row: 2; }
+  .ctrl-btn.right { grid-column: 3; grid-row: 2; }
+  .difficulty {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .diff-btn {
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.1);
+    color: #80deea;
+    border-radius: 20px;
+    padding: 6px 16px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .diff-btn.active {
+    background: rgba(0,229,255,0.2);
+    border-color: #00e5ff;
+    color: #00e5ff;
+  }
+  #gameCanvas { display: block; }
+</style>
+</head>
+<body>
+
+<div class="score-bar">
+  <span>🐍 贪吃蛇</span>
+  <span>得分: <b id="score">0</b></span>
+  <span class="high">最高: <b id="high">0</b></span>
+</div>
+
+<canvas id="gameCanvas"></canvas>
+
+<div class="controls" id="controls">
+  <div class="ctrl-btn up" id="btnUp">▲</div>
+  <div class="ctrl-btn left" id="btnLeft">◀</div>
+  <div class="ctrl-btn down" id="btnDown">▼</div>
+  <div class="ctrl-btn right" id="btnRight">▶</div>
+</div>
+
+<div class="difficulty">
+  <button class="diff-btn active" data-speed="150">简单</button>
+  <button class="diff-btn" data-speed="100">普通</button>
+  <button class="diff-btn" data-speed="60">困难</button>
+</div>
+
+<script>
+// ===== 贪吃蛇游戏 =====
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+const GRID = 20;
+let COLS, ROWS, CELL;
+let speed = 150;
+
+function resize() {
+  const maxW = Math.min(window.innerWidth - 16, 420);
+  const maxH = Math.min(window.innerHeight - 200, 420);
+  const size = Math.min(maxW, maxH);
+  canvas.width = size;
+  canvas.height = size;
+  CELL = Math.floor(size / GRID);
+  COLS = Math.floor(canvas.width / CELL);
+  ROWS = Math.floor(canvas.height / CELL);
+}
+resize();
+window.addEventListener('resize', () => { resize(); if (!game.running) drawStart(); });
+
+const STATE = { MENU: 0, PLAYING: 1, GAMEOVER: 2 };
+let game = { state: STATE.MENU, snake: [], dir: {x:1,y:0}, food: null, score: 0, running: false, lastUpdate: 0 };
+
+function initGame() {
+  const cx = Math.floor(COLS / 2), cy = Math.floor(ROWS / 2);
+  game.snake = [{x:cx,y:cy},{x:cx-1,y:cy},{x:cx-2,y:cy}];
+  game.dir = {x:1, y:0};
+  game.score = 0;
+  game.lastUpdate = 0;
+  spawnFood();
+  document.getElementById('score').textContent = '0';
+}
+
+function spawnFood() {
+  const pts = [];
+  for (let x=0; x<COLS; x++)
+    for (let y=0; y<ROWS; y++)
+      if (!game.snake.some(s=>s.x===x&&s.y===y))
+        pts.push({x,y});
+  game.food = pts[Math.floor(Math.random()*pts.length)] || {x:0,y:0};
+}
+
+function setDir(dx, dy) {
+  if (game.dir.x === -dx && game.dir.y === -dy) return;
+  game.dir = {x:dx, y:dy};
+}
+
+function update(ts) {
+  if (ts - game.lastUpdate < speed) return;
+  game.lastUpdate = ts;
+
+  const head = {x: game.snake[0].x + game.dir.x, y: game.snake[0].y + game.dir.y};
+
+  // 撞墙
+  if (head.x < 0 || head.x >= COLS || head.y < 0 || head.y >= ROWS) {
+    game.state = STATE.GAMEOVER;
+    game.running = false;
+    drawGameOver();
+    return;
+  }
+  // 撞自己
+  if (game.snake.some(s=>s.x===head.x&&s.y===head.y)) {
+    game.state = STATE.GAMEOVER;
+    game.running = false;
+    drawGameOver();
+    return;
+  }
+
+  game.snake.unshift(head);
+
+  if (head.x === game.food.x && head.y === game.food.y) {
+    game.score += 10;
+    document.getElementById('score').textContent = game.score;
+    if (game.score > parseInt(document.getElementById('high').textContent)) {
+      document.getElementById('high').textContent = game.score;
+      localStorage.setItem('snakeHigh', game.score);
+    }
+    spawnFood();
+  } else {
+    game.snake.pop();
+  }
+}
+
+function drawGrid() {
+  ctx.fillStyle = '#0d1b2a';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  for (let x=0; x<COLS; x++) {
+    for (let y=0; y<ROWS; y++) {
+      if ((x+y)%2===0) {
+        ctx.fillStyle = 'rgba(0,229,255,0.03)';
+        ctx.fillRect(x*CELL, y*CELL, CELL, CELL);
+      }
+    }
+  }
+}
+
+function drawSnake() {
+  game.snake.forEach((seg, i) => {
+    const t = 1 - i/game.snake.length;
+    const r = Math.round(0 + 180*t);
+    const g = Math.round(229*t);
+    const b = Math.round(255*t);
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    const pad = 1;
+    ctx.beginPath();
+    ctx.roundRect(seg.x*CELL+pad, seg.y*CELL+pad, CELL-pad*2, CELL-pad*2, 4);
+    ctx.fill();
+    // 头部眼睛
+    if (i===0) {
+      const ex = seg.x*CELL + CELL*0.3;
+      const ey = seg.y*CELL + CELL*0.3;
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(ex, ey, CELL*0.12, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.arc(ex+CELL*0.4, ey, CELL*0.12, 0, Math.PI*2); ctx.fill();
+    }
+  });
+}
+
+function drawFood() {
+  if (!game.food) return;
+  const x = game.food.x*CELL + CELL/2;
+  const y = game.food.y*CELL + CELL/2;
+  const r = CELL*0.38;
+  const grad = ctx.createRadialGradient(x-r*0.3, y-r*0.3, 0, x, y, r);
+  grad.addColorStop(0, '#ff6b6b');
+  grad.addColorStop(1, '#c0392b');
+  ctx.fillStyle = grad;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.4)';
+  ctx.beginPath(); ctx.arc(x-r*0.3, y-r*0.3, r*0.25, 0, Math.PI*2); ctx.fill();
+}
+
+function drawStart() {
+  resize();
+  drawGrid();
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#00e5ff';
+  ctx.font = `bold ${CELL*1.2}px -apple-system, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('🐍', canvas.width/2, canvas.height/2 - CELL*2);
+  ctx.fillStyle = '#fff';
+  ctx.font = `bold ${CELL*0.9}px -apple-system, sans-serif`;
+  ctx.fillText('贪吃蛇', canvas.width/2, canvas.height/2 + CELL*0.5);
+  ctx.fillStyle = '#80deea';
+  ctx.font = `${CELL*0.5}px -apple-system, sans-serif`;
+  ctx.fillText('点击屏幕或按任意键开始', canvas.width/2, canvas.height/2 + CELL*2.5);
+}
+
+function drawGameOver() {
+  drawGrid();
+  drawFood();
+  drawSnake();
+  ctx.fillStyle = 'rgba(0,0,0,0.72)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#ff6b6b';
+  ctx.font = `bold ${CELL*1.1}px -apple-system, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('💀 游戏结束', canvas.width/2, canvas.height/2 - CELL*2);
+  ctx.fillStyle = '#fff';
+  ctx.font = `${CELL*0.65}px -apple-system, sans-serif`;
+  ctx.fillText(`得分: ${game.score}  |  最高: ${document.getElementById('high').textContent}`, canvas.width/2, canvas.height/2 + CELL*0.5);
+  ctx.fillStyle = '#00e5ff';
+  ctx.font = `${CELL*0.5}px -apple-system, sans-serif`;
+  ctx.fillText('点击屏幕重新开始', canvas.width/2, canvas.height/2 + CELL*2.5);
+}
+
+function loop(ts) {
+  if (game.state === STATE.PLAYING) {
+    update(ts);
+    drawGrid();
+    drawFood();
+    drawSnake();
+  }
+  requestAnimationFrame(loop);
+}
+
+// 键盘
+document.addEventListener('keydown', e => {
+  const k = e.key;
+  if (['ArrowUp','w','W'].includes(k)) setDir(0,-1);
+  else if (['ArrowDown','s','S'].includes(k)) setDir(0,1);
+  else if (['ArrowLeft','a','A'].includes(k)) setDir(-1,0);
+  else if (['ArrowRight','d','D'].includes(k)) setDir(1,0);
+  else if (game.state !== STATE.PLAYING) startGame();
+});
+
+// 触屏方向键
+['Up','Left','Down','Right'].forEach(dir => {
+  document.getElementById('btn'+dir).addEventListener('touchstart', e=>{
+    e.preventDefault();
+    const map = {Up:[0,-1],Down:[0,1],Left:[-1,0],Right:[1,0]};
+    setDir(...map[dir]);
+  }, {passive:false});
+  document.getElementById('btn'+dir).addEventListener('click', ()=>{
+    const map = {Up:[0,-1],Down:[0,1],Left:[-1,0],Right:[1,0]};
+    setDir(...map[dir]);
+  });
+});
+
+// 难度
+document.querySelectorAll('.diff-btn').forEach(btn=>{
+  btn.addEventListener('click', ()=>{
+    document.querySelectorAll('.diff-btn').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+    speed = parseInt(btn.dataset.speed);
+  });
+});
+
+// 触屏滑动
+let touchStartX, touchStartY;
+canvas.addEventListener('touchstart', e=>{
+  if (game.state !== STATE.PLAYING) { startGame(); return; }
+  touchStartX = e.touches[0].clientX;
+  touchStartY = e.touches[0].clientY;
+}, {passive:true});
+canvas.addEventListener('touchend', e=>{
+  if (game.state !== STATE.PLAYING) { startGame(); return; }
+  if (!touchStartX) return;
+  const dx = e.changedTouches[0].clientX - touchStartX;
+  const dy = e.changedTouches[0].clientY - touchStartY;
+  if (Math.abs(dx) < 20 && Math.abs(dy) < 20) return;
+  if (Math.abs(dx) > Math.abs(dy)) setDir(dx>0?1:-1, 0);
+  else setDir(0, dy>0?1:-1);
+});
+
+// 点击开始/重新开始
+canvas.addEventListener('click', ()=>{
+  if (game.state !== STATE.PLAYING) startGame();
+});
+
+function startGame() {
+  initGame();
+  game.state = STATE.PLAYING;
+  game.running = true;
+}
+
+// 初始化
+document.getElementById('high').textContent = localStorage.getItem('snakeHigh') || '0';
+drawStart();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
